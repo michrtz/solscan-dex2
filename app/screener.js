@@ -1,7 +1,6 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
-// ─── Known Solana token addresses ────────────────────────────────────────────
 const SOLANA_TOKENS = [
   "So11111111111111111111111111111111111111112",
   "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
@@ -19,623 +18,352 @@ const SOLANA_TOKENS = [
   "DRIFT9GFe31BQAQ7rqZ42Fv4hT5EBms62viMKLqiXBe6",
   "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS",
 ];
+const SEARCH_Q = ["BONK SOL","WIF SOL","POPCAT SOL","BOME SOL","SLERF SOL","SAMO SOL"];
 
-const SEARCH_QUERIES = ["BONK SOL", "WIF SOL", "POPCAT SOL", "BOME SOL", "SLERF SOL", "SAMO SOL"];
+// ── Formatters ───────────────────────────────────────────────────────────────
+const fmt=(n)=>{if(n==null||isNaN(n))return"—";if(n>=1e9)return`$${(n/1e9).toFixed(2)}B`;if(n>=1e6)return`$${(n/1e6).toFixed(2)}M`;if(n>=1e3)return`$${(n/1e3).toFixed(2)}K`;return`$${n.toFixed(2)}`};
+const fmtP=(n)=>{if(n==null||isNaN(n))return"—";if(n<0.00001)return`$${n.toExponential(2)}`;if(n<0.01)return`$${n.toFixed(8)}`;if(n<1)return`$${n.toFixed(6)}`;if(n<100)return`$${n.toFixed(4)}`;return`$${n.toFixed(2)}`};
+const fmtPct=(n)=>{if(n==null||isNaN(n))return"—";return`${n>=0?"+":""}${n.toFixed(2)}%`};
+const fmtN=(n)=>{if(n==null||isNaN(n))return"—";if(n>=1e6)return`${(n/1e6).toFixed(1)}M`;if(n>=1e3)return`${(n/1e3).toFixed(1)}K`;return n.toString()};
 
-// ─── Formatters ──────────────────────────────────────────────────────────────
-function fmt(n) {
-  if (n == null || isNaN(n)) return "—";
-  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
-  if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`;
-  return `$${n.toFixed(2)}`;
-}
-
-function fmtPrice(n) {
-  if (n == null || isNaN(n)) return "—";
-  if (n < 0.00001) return `$${n.toExponential(2)}`;
-  if (n < 0.01) return `$${n.toFixed(8)}`;
-  if (n < 1) return `$${n.toFixed(6)}`;
-  if (n < 100) return `$${n.toFixed(4)}`;
-  return `$${n.toFixed(2)}`;
-}
-
-function fmtPct(n) {
-  if (n == null || isNaN(n)) return "—";
-  const sign = n >= 0 ? "+" : "";
-  return `${sign}${n.toFixed(2)}%`;
-}
-
-function fmtNum(n) {
-  if (n == null || isNaN(n)) return "—";
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return n.toString();
-}
-
-function timeAgo(ts) {
-  if (!ts) return "—";
-  const d = Math.floor((Date.now() - ts) / 86400000);
-  if (d > 365) return `${Math.floor(d / 365)}y`;
-  if (d > 30) return `${Math.floor(d / 30)}mo`;
-  if (d > 0) return `${d}d`;
-  const h = Math.floor((Date.now() - ts) / 3600000);
-  return h > 0 ? `${h}h` : "<1h";
-}
-
-// ─── Parse pair from DexScreener ─────────────────────────────────────────────
-function parsePair(pair) {
-  const buys = pair.txns?.h24?.buys || 0;
-  const sells = pair.txns?.h24?.sells || 0;
-  const v24 = pair.volume?.h24 || 0;
-  const v6 = pair.volume?.h6 || 0;
-  const v1 = pair.volume?.h1 || 0;
-  const r24 = v24 / 24;
-  const r6 = v6 / 6;
-  const volGrowth = r24 > 0 ? ((r6 - r24) / r24) * 100 : 0;
-
-  return {
-    id: pair.pairAddress,
-    pairAddress: pair.pairAddress,
-    name: pair.baseToken?.name || "Unknown",
-    symbol: pair.baseToken?.symbol || "???",
-    pair: `${pair.baseToken?.symbol || "?"}/${pair.quoteToken?.symbol || "?"}`,
-    address: pair.baseToken?.address || "",
-    price: parseFloat(pair.priceUsd) || 0,
-    mcap: pair.marketCap || pair.fdv || 0,
-    vol24h: v24,
-    vol6h: v6,
-    vol1h: v1,
-    liq: pair.liquidity?.usd || 0,
-    change1h: pair.priceChange?.h1 || 0,
-    change6h: pair.priceChange?.h6 || 0,
-    change24h: pair.priceChange?.h24 || 0,
-    buys,
-    sells,
-    txns: buys + sells,
-    volGrowth,
-    chain: "solana",
-    dex: pair.dexId || "unknown",
-    url: pair.url || `https://dexscreener.com/solana/${pair.pairAddress}`,
-    createdAt: pair.pairCreatedAt,
-    imageUrl: pair.info?.imageUrl || null,
+// ── Parse DexScreener pair ───────────────────────────────────────────────────
+function parsePair(p){
+  const vm5=p.volume?.m5||0,v1h=p.volume?.h1||0,v6h=p.volume?.h6||0,v24h=p.volume?.h24||0;
+  const v2h=v1h+(v6h-v1h)*(1/5), v4h=v1h+(v6h-v1h)*(3/5), v12h=v6h+(v24h-v6h)*(6/18);
+  const br=v24h/24;
+  const vg=(vol,hrs)=>br>0?((vol/hrs-br)/br)*100:0;
+  const pm5=p.priceChange?.m5||0,p1h=p.priceChange?.h1||0,p6h=p.priceChange?.h6||0,p24h=p.priceChange?.h24||0;
+  const p2h=p1h+(p6h-p1h)*(1/5), p4h=p1h+(p6h-p1h)*(3/5), p12h=p6h+(p24h-p6h)*(6/18);
+  const b24=p.txns?.h24?.buys||0, s24=p.txns?.h24?.sells||0;
+  return{
+    id:p.pairAddress, name:p.baseToken?.name||"?", symbol:p.baseToken?.symbol||"?",
+    pair:`${p.baseToken?.symbol||"?"}/${p.quoteToken?.symbol||"?"}`,
+    address:p.baseToken?.address||"", price:parseFloat(p.priceUsd)||0,
+    mcap:p.marketCap||p.fdv||0, liq:p.liquidity?.usd||0,
+    vm5,v1h,v2h,v4h,v6h,v12h,v24h,
+    vg1h:vg(v1h,1),vg2h:vg(v2h,2),vg4h:vg(v4h,4),vg6h:vg(v6h,6),vg12h:vg(v12h,12),vg24h:0,
+    pm5,p1h,p2h,p4h,p6h,p12h,p24h,
+    b24,s24,txns:b24+s24,
+    dex:p.dexId||"?", url:p.url||`https://dexscreener.com/solana/${p.pairAddress}`,
+    createdAt:p.pairCreatedAt, imageUrl:p.info?.imageUrl||null,
+    whale:null,
   };
 }
 
-// ─── Components ──────────────────────────────────────────────────────────────
+// ═══ COMPONENTS ══════════════════════════════════════════════════════════════
 
-function Sparkline({ positive, width = 80, height = 28 }) {
-  const points = useMemo(() => {
-    const pts = [];
-    let y = height / 2;
-    const trend = positive ? -0.3 : 0.3;
-    for (let i = 0; i < 20; i++) {
-      y += trend + (Math.random() - 0.5) * 5;
-      y = Math.max(3, Math.min(height - 3, y));
-      pts.push(`${(i / 19) * width},${y}`);
-    }
-    return pts.join(" ");
-  }, [positive, width, height]);
-  const c = positive ? "#00e99b" : "#ff4d6a";
-  return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-      <defs>
-        <linearGradient id={`sp-${positive}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor={c} stopOpacity="0.3" />
-          <stop offset="100%" stopColor={c} stopOpacity="1" />
-        </linearGradient>
-      </defs>
-      <polyline points={points} fill="none" stroke={`url(#sp-${positive})`} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+function CB({v,s}){
+  if(v==null||isNaN(v))return<span style={{color:"#4a5275",fontSize:s?10:12}}>—</span>;
+  return<span style={{color:v>=0?"#00e99b":"#ff4d6a",fontWeight:600,fontSize:s?10:12,fontFamily:"var(--mono)"}}>{fmtPct(v)}</span>;
 }
 
-function ChangeBadge({ value }) {
-  if (value == null || isNaN(value)) return <span style={{ color: "var(--text-muted)", fontSize: 13 }}>—</span>;
-  const pos = value >= 0;
-  return (
-    <span style={{ color: pos ? "var(--green)" : "var(--red)", fontWeight: 600, fontSize: 13, fontFamily: "var(--mono)" }}>
-      {fmtPct(value)}
-    </span>
-  );
-}
-
-function VolGrowthBar({ value }) {
-  if (value == null || isNaN(value)) return <span style={{ color: "var(--text-muted)", fontSize: 12 }}>—</span>;
-  const pos = value >= 0;
-  const w = Math.min(Math.abs(value), 200) / 2;
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-      <div style={{ width: 60, height: 6, borderRadius: 3, background: "#1a1f2e", overflow: "hidden", position: "relative" }}>
-        <div style={{
-          position: "absolute", left: pos ? "50%" : `${50 - w}%`,
-          width: `${w}%`, height: "100%", borderRadius: 3,
-          background: pos ? "linear-gradient(90deg, #00e99b, #00c9ff)" : "linear-gradient(90deg, #ff4d6a, #ff8a3d)",
-          transition: "width 0.5s",
-        }} />
+function VBar({v}){
+  if(v==null||isNaN(v))return<span style={{color:"#4a5275",fontSize:10}}>—</span>;
+  const w=Math.min(Math.abs(v),300)/3;
+  return(
+    <div style={{display:"flex",alignItems:"center",gap:4}}>
+      <div style={{width:44,height:4,borderRadius:2,background:"#1a1f2e",overflow:"hidden",position:"relative"}}>
+        <div style={{position:"absolute",left:v>=0?"50%":`${50-w}%`,width:`${w}%`,height:"100%",borderRadius:2,
+          background:v>=0?"linear-gradient(90deg,#00e99b,#00c9ff)":"linear-gradient(90deg,#ff4d6a,#ff8a3d)",transition:"width 0.5s"}}/>
       </div>
-      <span style={{ fontSize: 12, fontWeight: 600, color: pos ? "var(--green)" : "var(--red)", fontFamily: "var(--mono)", minWidth: 55 }}>
-        {fmtPct(value)}
-      </span>
+      <span style={{fontSize:10,fontWeight:600,color:v>=0?"#00e99b":"#ff4d6a",fontFamily:"var(--mono)",minWidth:44}}>{fmtPct(v)}</span>
     </div>
   );
 }
 
-function TxnBar({ buys, sells }) {
-  const total = (buys || 0) + (sells || 0);
-  const bp = total ? (buys / total) * 100 : 50;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 90 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontFamily: "var(--mono)" }}>
-        <span style={{ color: "var(--green)" }}>{fmtNum(buys)}</span>
-        <span style={{ color: "var(--red)" }}>{fmtNum(sells)}</span>
+function TBar({b,s}){
+  const t=(b||0)+(s||0);const bp=t?(b/t)*100:50;
+  return(
+    <div style={{display:"flex",flexDirection:"column",gap:2,minWidth:75}}>
+      <div style={{display:"flex",justifyContent:"space-between",fontSize:9,fontFamily:"var(--mono)"}}>
+        <span style={{color:"#00e99b"}}>{fmtN(b)}</span><span style={{color:"#ff4d6a"}}>{fmtN(s)}</span>
       </div>
-      <div style={{ display: "flex", height: 4, borderRadius: 2, overflow: "hidden" }}>
-        <div style={{ width: `${bp}%`, background: "var(--green)", borderRadius: "2px 0 0 2px", transition: "width 0.5s" }} />
-        <div style={{ width: `${100 - bp}%`, background: "var(--red)", borderRadius: "0 2px 2px 0", transition: "width 0.5s" }} />
+      <div style={{display:"flex",height:3,borderRadius:2,overflow:"hidden"}}>
+        <div style={{width:`${bp}%`,background:"#00e99b",transition:"width 0.5s"}}/>
+        <div style={{width:`${100-bp}%`,background:"#ff4d6a",transition:"width 0.5s"}}/>
       </div>
     </div>
   );
 }
 
-function StarBtn({ active, onClick }) {
-  return (
-    <button onClick={(e) => { e.stopPropagation(); onClick(); }} style={{
-      background: "none", border: "none", cursor: "pointer", padding: 4, fontSize: 16,
-      color: active ? "var(--yellow)" : "#3a4057",
-      transition: "all 0.2s",
-      transform: active ? "scale(1.15)" : "scale(1)",
-      filter: active ? "drop-shadow(0 0 6px rgba(251,191,36,0.5))" : "none",
-    }} title={active ? "Remove" : "Add to watchlist"}>
-      {active ? "★" : "☆"}
-    </button>
-  );
+function Star({a,onClick}){
+  return<button onClick={e=>{e.stopPropagation();onClick()}} style={{background:"none",border:"none",cursor:"pointer",padding:2,fontSize:14,
+    color:a?"#fbbf24":"#3a4057",transition:"all 0.2s",transform:a?"scale(1.15)":"scale(1)",
+    filter:a?"drop-shadow(0 0 4px rgba(251,191,36,0.5))":"none"}}>{a?"★":"☆"}</button>;
 }
 
-function TokenAvatar({ token, size = 30 }) {
-  const [imgErr, setImgErr] = useState(false);
-  if (token.imageUrl && !imgErr) {
-    return <img src={token.imageUrl} alt="" style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }} onError={() => setImgErr(true)} />;
-  }
-  const hue = (token.symbol || "").charCodeAt(0) * 7 % 360;
-  return (
-    <div style={{
-      width: size, height: size, borderRadius: "50%", flexShrink: 0,
-      background: `linear-gradient(135deg, hsl(${hue}, 65%, 50%), hsl(${(hue + 70) % 360}, 65%, 40%))`,
-      display: "flex", alignItems: "center", justifyContent: "center",
-      fontWeight: 800, fontSize: size * 0.4, color: "#fff",
-    }}>
-      {(token.symbol || "?").charAt(0)}
+function Avatar({t,sz=26}){
+  const[e,setE]=useState(false);
+  if(t.imageUrl&&!e)return<img src={t.imageUrl} alt="" style={{width:sz,height:sz,borderRadius:"50%",objectFit:"cover",flexShrink:0}} onError={()=>setE(true)}/>;
+  const h=(t.symbol||"").charCodeAt(0)*7%360;
+  return<div style={{width:sz,height:sz,borderRadius:"50%",flexShrink:0,
+    background:`linear-gradient(135deg,hsl(${h},65%,50%),hsl(${(h+70)%360},65%,40%))`,
+    display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:sz*0.4,color:"#fff"}}>{(t.symbol||"?")[0]}</div>;
+}
+
+function Spark({pos,w=65,h=22}){
+  const pts=useMemo(()=>{let r=[];let y=h/2;for(let i=0;i<18;i++){y+=(pos?-0.3:0.3)+(Math.random()-0.5)*4;y=Math.max(2,Math.min(h-2,y));r.push(`${(i/17)*w},${y}`);}return r.join(" ")},[pos,w,h]);
+  return<svg width={w} height={h}><polyline points={pts} fill="none" stroke={pos?"#00e99b":"#ff4d6a"} strokeWidth="1.3" strokeLinecap="round" opacity="0.7"/></svg>;
+}
+
+// ── Whale Alert Badge ────────────────────────────────────────────────────────
+function WhaleBadge({a}){
+  if(!a)return null;
+  const up=a.type==="pump";
+  return(
+    <div style={{display:"inline-flex",alignItems:"center",gap:3,padding:"2px 6px",borderRadius:5,
+      background:up?"#00e99b12":"#ff4d6a12",border:`1px solid ${up?"#00e99b35":"#ff4d6a35"}`,
+      animation:"pulse 1.5s infinite",fontSize:9,fontWeight:700,fontFamily:"var(--mono)",color:up?"#00e99b":"#ff4d6a"}}>
+      {up?"🐋 IN":"🐋 OUT"} {fmtPct(a.change)}
     </div>
   );
 }
 
-function SkeletonRow() {
-  return (
-    <tr>
-      {Array.from({ length: 12 }).map((_, i) => (
-        <td key={i} style={{ padding: "14px 12px" }}>
-          <div style={{
-            height: 14, borderRadius: 4, width: i === 1 ? 100 : 60,
-            background: "linear-gradient(90deg, #111530 25%, #1a1f3a 50%, #111530 75%)",
-            backgroundSize: "200% 100%",
-            animation: "shimmer 1.5s infinite",
-          }} />
-        </td>
+// ── Whale Toast Notifications ────────────────────────────────────────────────
+function Toasts({items,onDismiss}){
+  if(!items.length)return null;
+  return(
+    <div style={{position:"fixed",top:12,right:12,zIndex:2000,display:"flex",flexDirection:"column",gap:6,maxWidth:320}}>
+      {items.slice(0,5).map((a,i)=>(
+        <div key={i} onClick={()=>onDismiss(i)} style={{
+          background:a.type==="pump"?"linear-gradient(135deg,#0a2018,#0d1a12)":"linear-gradient(135deg,#200a10,#1a0d12)",
+          border:`1px solid ${a.type==="pump"?"#00e99b35":"#ff4d6a35"}`,borderRadius:10,padding:"10px 14px",
+          cursor:"pointer",animation:"slideUp 0.3s ease",boxShadow:"0 8px 25px rgba(0,0,0,0.5)"}}>
+          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
+            <span style={{fontSize:16}}>{a.type==="pump"?"🐋🟢":"🐋🔴"}</span>
+            <span style={{fontWeight:700,fontSize:13,color:"#e8ecf5"}}>{a.symbol}</span>
+            <span style={{fontWeight:700,fontSize:12,fontFamily:"var(--mono)",color:a.type==="pump"?"#00e99b":"#ff4d6a"}}>{fmtPct(a.change)}</span>
+          </div>
+          <div style={{fontSize:10,color:"#4a5275"}}>{fmtP(a.prev)} → {fmtP(a.now)} · {new Date(a.time).toLocaleTimeString()}</div>
+        </div>
       ))}
-    </tr>
-  );
-}
-
-// ─── Token Detail Modal ──────────────────────────────────────────────────────
-function TokenDetail({ token, onClose, isWatched, onToggleWatch }) {
-  if (!token) return null;
-  return (
-    <div onClick={onClose} style={{
-      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)",
-      backdropFilter: "blur(10px)", display: "flex", alignItems: "center",
-      justifyContent: "center", zIndex: 1000, animation: "fadeIn 0.2s ease",
-    }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
-        background: "linear-gradient(150deg, #12162b, #0d1020)",
-        border: "1px solid var(--border-light)", borderRadius: 16, padding: 28,
-        width: "92%", maxWidth: 540,
-        boxShadow: "0 25px 80px rgba(0,0,0,0.7), 0 0 60px rgba(0,233,155,0.04)",
-        maxHeight: "90vh", overflowY: "auto",
-      }}>
-        {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <TokenAvatar token={token} size={40} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 20, color: "var(--text-primary)" }}>{token.name}</div>
-              <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>{token.symbol} · {token.dex} · {timeAgo(token.createdAt)} old</div>
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-            <StarBtn active={isWatched} onClick={onToggleWatch} />
-            <button onClick={onClose} style={{
-              background: "#1a1f35", border: "1px solid #2a3050", borderRadius: 8,
-              color: "var(--text-secondary)", cursor: "pointer", padding: "4px 10px", fontSize: 18,
-            }}>×</button>
-          </div>
-        </div>
-
-        {/* Price */}
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ fontSize: 30, fontWeight: 800, fontFamily: "var(--mono)", color: "var(--text-primary)" }}>{fmtPrice(token.price)}</div>
-          <div style={{ display: "flex", gap: 20, marginTop: 10 }}>
-            {[["1h", token.change1h], ["6h", token.change6h], ["24h", token.change24h]].map(([l, v]) => (
-              <div key={l}>
-                <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 3 }}>{l}</div>
-                <ChangeBadge value={v} />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Stats */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 20 }}>
-          {[
-            ["Market Cap", fmt(token.mcap)], ["Volume 24h", fmt(token.vol24h)],
-            ["Volume 6h", fmt(token.vol6h)], ["Volume 1h", fmt(token.vol1h)],
-            ["Liquidity", fmt(token.liq)], ["Vol Growth", fmtPct(token.volGrowth)],
-            ["Buys 24h", fmtNum(token.buys)], ["Sells 24h", fmtNum(token.sells)],
-          ].map(([l, v]) => (
-            <div key={l} style={{ background: "var(--bg-card)", borderRadius: 10, padding: "10px 14px", border: "1px solid #171d38" }}>
-              <div style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 3 }}>{l}</div>
-              <div style={{ fontSize: 15, fontWeight: 700, fontFamily: "var(--mono)", color: "var(--text-secondary)" }}>{v}</div>
-            </div>
-          ))}
-        </div>
-
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", marginBottom: 6, letterSpacing: 0.5 }}>Buy / Sell Ratio (24h)</div>
-          <TxnBar buys={token.buys} sells={token.sells} />
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{
-            background: "#0a0e1f", borderRadius: 8, padding: "8px 12px",
-            fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--mono)",
-            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-          }}>CA: {token.address}</div>
-          <a href={token.url} target="_blank" rel="noopener noreferrer" style={{
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-            padding: "10px 16px", borderRadius: 10,
-            background: "linear-gradient(135deg, #00e99b20, #00c9ff10)",
-            border: "1px solid #00e99b30", color: "var(--green)",
-            fontWeight: 600, fontSize: 13, textDecoration: "none", transition: "all 0.2s",
-          }}>View on DexScreener ↗</a>
-        </div>
-      </div>
     </div>
   );
 }
 
+// ── Expanded Detail Row ──────────────────────────────────────────────────────
+function ExpRow({t}){
+  const prices=[{l:"5m",v:t.pm5},{l:"1h",v:t.p1h},{l:"2h",v:t.p2h},{l:"4h",v:t.p4h},{l:"6h",v:t.p6h},{l:"12h",v:t.p12h},{l:"24h",v:t.p24h}];
+  const vols=[{l:"1h",v:t.vg1h},{l:"2h",v:t.vg2h},{l:"4h",v:t.vg4h},{l:"6h",v:t.vg6h},{l:"12h",v:t.vg12h},{l:"24h",v:t.vg24h}];
+  const rawVols=[{l:"5m",v:t.vm5},{l:"1h",v:t.v1h},{l:"2h",v:t.v2h},{l:"4h",v:t.v4h},{l:"6h",v:t.v6h},{l:"12h",v:t.v12h},{l:"24h",v:t.v24h}];
+  const Box=({label,children})=>(
+    <div style={{background:"#0c1028",borderRadius:7,padding:"5px 10px",border:"1px solid #151a35",minWidth:58,textAlign:"center"}}>
+      <div style={{fontSize:9,color:"#3a4268",marginBottom:2}}>{label}</div>{children}
+    </div>
+  );
+  return(
+    <tr><td colSpan={15} style={{padding:0,background:"#080d1e"}}>
+      <div style={{padding:"10px 16px 12px 50px",display:"flex",gap:24,flexWrap:"wrap",animation:"slideUp 0.2s ease",borderBottom:"1px solid #111530"}}>
+        <div>
+          <div style={{fontSize:9,color:"#4a5275",textTransform:"uppercase",letterSpacing:0.8,marginBottom:6,fontWeight:700}}>📈 Kenaikan Harga</div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{prices.map(d=><Box key={d.l} label={d.l}><CB v={d.v} s/></Box>)}</div>
+        </div>
+        <div>
+          <div style={{fontSize:9,color:"#4a5275",textTransform:"uppercase",letterSpacing:0.8,marginBottom:6,fontWeight:700}}>📊 Volume Growth</div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{vols.map(d=><Box key={d.l} label={d.l}><CB v={d.v} s/></Box>)}</div>
+        </div>
+        <div>
+          <div style={{fontSize:9,color:"#4a5275",textTransform:"uppercase",letterSpacing:0.8,marginBottom:6,fontWeight:700}}>💰 Volume</div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{rawVols.map(d=><Box key={d.l} label={d.l}><span style={{fontSize:11,fontWeight:600,fontFamily:"var(--mono)",color:"#8892b0"}}>{fmt(d.v)}</span></Box>)}</div>
+        </div>
+        <div style={{display:"flex",alignItems:"flex-end"}}>
+          <a href={t.url} target="_blank" rel="noopener noreferrer" style={{padding:"5px 12px",borderRadius:7,background:"#00e99b12",border:"1px solid #00e99b25",color:"#00e99b",fontSize:11,fontWeight:600,textDecoration:"none"}}>DexScreener ↗</a>
+        </div>
+      </div>
+    </td></tr>
+  );
+}
+
 // ═════════════════════════════════════════════════════════════════════════════
-// MAIN SCREENER
+// MAIN APP
 // ═════════════════════════════════════════════════════════════════════════════
-export default function Screener() {
-  const [tokens, setTokens] = useState([]);
-  const [watchlist, setWatchlist] = useState(() => {
-    if (typeof window !== "undefined") {
-      try { return new Set(JSON.parse(localStorage.getItem("solscan-watchlist") || "[]")); } catch { return new Set(); }
-    }
-    return new Set();
-  });
-  const [search, setSearch] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [sortKey, setSortKey] = useState("vol24h");
-  const [sortDir, setSortDir] = useState("desc");
-  const [tab, setTab] = useState("all");
-  const [selectedToken, setSelectedToken] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [lastUpdate, setLastUpdate] = useState(null);
-  const [searching, setSearching] = useState(false);
-  const searchTimer = useRef(null);
+export default function Screener(){
+  const[tokens,setTokens]=useState([]);
+  const[wl,setWl]=useState(()=>{if(typeof window!=="undefined"){try{return new Set(JSON.parse(localStorage.getItem("ss-wl")||"[]"))}catch{return new Set()}}return new Set()});
+  const[search,setSearch]=useState("");const[si,setSi]=useState("");
+  const[sk,setSk]=useState("v24h");const[sd,setSd]=useState("desc");
+  const[tab,setTab]=useState("all");const[expId,setExpId]=useState(null);
+  const[loading,setLoading]=useState(true);const[err,setErr]=useState(null);
+  const[lastUp,setLastUp]=useState(null);const[searching,setSearching]=useState(false);
+  const[wAlerts,setWAlerts]=useState([]);const[toasts,setToasts]=useState([]);
+  const prev=useRef({});const sTimer=useRef(null);
 
-  // Persist watchlist
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("solscan-watchlist", JSON.stringify([...watchlist]));
-    }
-  }, [watchlist]);
+  useEffect(()=>{if(typeof window!=="undefined")localStorage.setItem("ss-wl",JSON.stringify([...wl]))},[wl]);
 
-  // ─── Fetch data via our own API proxy ────────────────────────────
-  const fetchTokens = useCallback(async () => {
-    try {
-      setError(null);
-      const results = [];
-      const seen = new Set();
-
-      // 1. Fetch by known addresses
-      const res1 = await fetch(`/api/dex?addresses=${SOLANA_TOKENS.join(",")}`);
-      if (res1.ok) {
-        const data = await res1.json();
-        for (const p of (data.pairs || [])) {
-          if (p.chainId === "solana" && p.baseToken?.address && !seen.has(p.baseToken.address)) {
-            seen.add(p.baseToken.address);
-            results.push(parsePair(p));
-          }
+  const detectWhales=useCallback((tks)=>{
+    const p=prev.current;const al=[];
+    for(const t of tks){
+      const old=p[t.address];
+      if(old&&old>0&&t.price>0){
+        const ch=((t.price-old)/old)*100;
+        if(Math.abs(ch)>=5){
+          const a={type:ch>0?"pump":"dump",symbol:t.symbol,address:t.address,change:ch,prev:old,now:t.price,time:Date.now()};
+          al.push(a);t.whale=a;
         }
       }
-
-      // 2. Search for more tokens
-      for (const q of SEARCH_QUERIES) {
-        try {
-          const res = await fetch(`/api/dex?search=${encodeURIComponent(q)}`);
-          if (res.ok) {
-            const data = await res.json();
-            for (const p of (data.pairs || [])) {
-              if (p.baseToken?.address && !seen.has(p.baseToken.address)) {
-                seen.add(p.baseToken.address);
-                results.push(parsePair(p));
-              }
-            }
-          }
-        } catch {}
-      }
-
-      if (results.length > 0) {
-        setTokens(results);
-        setLastUpdate(new Date());
-      } else if (tokens.length === 0) {
-        throw new Error("No data");
-      }
-      setLoading(false);
-    } catch (err) {
-      setError("Gagal mengambil data. Coba refresh halaman.");
-      setLoading(false);
+      p[t.address]=t.price;
     }
-  }, []);
+    if(al.length){setToasts(pr=>[...al,...pr].slice(0,10));setWAlerts(pr=>[...al,...pr].slice(0,50))}
+    prev.current=p;
+  },[]);
 
-  useEffect(() => {
-    fetchTokens();
-    const iv = setInterval(fetchTokens, 30000);
-    return () => clearInterval(iv);
-  }, [fetchTokens]);
+  const fetchTokens=useCallback(async()=>{
+    try{
+      setErr(null);const res=[];const seen=new Set();
+      const r1=await fetch(`/api/dex?addresses=${SOLANA_TOKENS.join(",")}`);
+      if(r1.ok){const d=await r1.json();for(const p of(d.pairs||[])){if(p.chainId==="solana"&&p.baseToken?.address&&!seen.has(p.baseToken.address)){seen.add(p.baseToken.address);res.push(parsePair(p))}}}
+      for(const q of SEARCH_Q){try{const r=await fetch(`/api/dex?search=${encodeURIComponent(q)}`);if(r.ok){const d=await r.json();for(const p of(d.pairs||[])){if(p.baseToken?.address&&!seen.has(p.baseToken.address)){seen.add(p.baseToken.address);res.push(parsePair(p))}}}}catch{}}
+      if(res.length>0){detectWhales(res);setTokens(res);setLastUp(new Date())}
+      else if(tokens.length===0)throw new Error("No data");
+      setLoading(false);
+    }catch{setErr("Gagal mengambil data. Coba refresh.");setLoading(false)}
+  },[detectWhales]);
 
-  // ─── Live search ─────────────────────────────────────────────────
-  const handleSearch = useCallback((val) => {
-    setSearchInput(val);
-    setSearch(val);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (val.length < 2) return;
+  useEffect(()=>{fetchTokens();const iv=setInterval(fetchTokens,15000);return()=>clearInterval(iv)},[fetchTokens]);
 
-    searchTimer.current = setTimeout(async () => {
+  const handleSearch=useCallback(v=>{
+    setSi(v);setSearch(v);
+    if(sTimer.current)clearTimeout(sTimer.current);
+    if(v.length<2)return;
+    sTimer.current=setTimeout(async()=>{
       setSearching(true);
-      try {
-        const res = await fetch(`/api/dex?search=${encodeURIComponent(val)}`);
-        if (res.ok) {
-          const data = await res.json();
-          const seen = new Set(tokens.map((t) => t.address));
-          const newTokens = [];
-          for (const p of (data.pairs || [])) {
-            if (p.baseToken?.address && !seen.has(p.baseToken.address)) {
-              seen.add(p.baseToken.address);
-              newTokens.push(parsePair(p));
-            }
-          }
-          if (newTokens.length) setTokens((prev) => [...prev, ...newTokens]);
-        }
-      } catch {}
+      try{const r=await fetch(`/api/dex?search=${encodeURIComponent(v)}`);if(r.ok){const d=await r.json();const seen=new Set(tokens.map(t=>t.address));const n=[];for(const p of(d.pairs||[])){if(p.baseToken?.address&&!seen.has(p.baseToken.address)){seen.add(p.baseToken.address);n.push(parsePair(p))}}if(n.length)setTokens(pr=>[...pr,...n])}}catch{}
       setSearching(false);
-    }, 500);
-  }, [tokens]);
+    },500);
+  },[tokens]);
 
-  const toggleWatch = useCallback((id) => {
-    setWatchlist((prev) => {
-      const n = new Set(prev);
-      n.has(id) ? n.delete(id) : n.add(id);
-      return n;
-    });
-  }, []);
+  const toggleWl=useCallback(id=>{setWl(p=>{const n=new Set(p);n.has(id)?n.delete(id):n.add(id);return n})},[]);
+  const handleSort=k=>{if(sk===k)setSd(d=>d==="asc"?"desc":"asc");else{setSk(k);setSd("desc")}};
+  const dismissToast=useCallback(i=>{setToasts(p=>p.filter((_,idx)=>idx!==i))},[]);
 
-  const handleSort = (key) => {
-    if (sortKey === key) setSortDir((d) => d === "asc" ? "desc" : "asc");
-    else { setSortKey(key); setSortDir("desc"); }
+  const filtered=useMemo(()=>{
+    let l=[...tokens];
+    if(search){const q=search.toLowerCase();l=l.filter(t=>t.name.toLowerCase().includes(q)||t.symbol.toLowerCase().includes(q)||t.address.toLowerCase().includes(q))}
+    if(tab==="watchlist")l=l.filter(t=>wl.has(t.id));
+    else if(tab==="gainers")l=l.filter(t=>t.p24h>0);
+    else if(tab==="losers")l=l.filter(t=>t.p24h<0);
+    else if(tab==="whale")l=l.filter(t=>t.whale);
+    if(tab==="gainers")l.sort((a,b)=>b.p24h-a.p24h);
+    else if(tab==="losers")l.sort((a,b)=>a.p24h-b.p24h);
+    else if(tab==="volume")l.sort((a,b)=>b.vg1h-a.vg1h);
+    else if(tab==="whale")l.sort((a,b)=>Math.abs(b.whale?.change||0)-Math.abs(a.whale?.change||0));
+    else{const m=sd==="asc"?1:-1;l.sort((a,b)=>((a[sk]||0)-(b[sk]||0))*m)}
+    return l;
+  },[tokens,search,tab,wl,sk,sd]);
+
+  const SH=({l,f})=>{
+    const a=sk===f&&!["gainers","losers","volume","whale"].includes(tab);
+    return<th onClick={()=>handleSort(f)} style={{padding:"7px 6px",textAlign:"right",fontSize:9,textTransform:"uppercase",letterSpacing:0.5,cursor:"pointer",color:a?"#00e99b":"#4a5275",fontWeight:600,whiteSpace:"nowrap",userSelect:"none",borderBottom:"1px solid #141830",position:"sticky",top:0,background:"#0b0f22",zIndex:2}}>{l}{a?(sd==="desc"?" ↓":" ↑"):""}</th>;
   };
+  const thB={padding:"7px 6px",fontSize:9,textTransform:"uppercase",letterSpacing:0.5,color:"#4a5275",fontWeight:600,borderBottom:"1px solid #141830",position:"sticky",top:0,background:"#0b0f22",zIndex:2,whiteSpace:"nowrap"};
 
-  const filtered = useMemo(() => {
-    let list = [...tokens];
-    if (search) {
-      const q = search.toLowerCase();
-      list = list.filter((t) => t.name.toLowerCase().includes(q) || t.symbol.toLowerCase().includes(q) || t.address.toLowerCase().includes(q));
-    }
-    if (tab === "watchlist") list = list.filter((t) => watchlist.has(t.id));
-    else if (tab === "gainers") list = list.filter((t) => t.change24h > 0);
-    else if (tab === "losers") list = list.filter((t) => t.change24h < 0);
-
-    if (tab === "gainers") list.sort((a, b) => b.change24h - a.change24h);
-    else if (tab === "losers") list.sort((a, b) => a.change24h - b.change24h);
-    else if (tab === "volume") list.sort((a, b) => b.volGrowth - a.volGrowth);
-    else {
-      const m = sortDir === "asc" ? 1 : -1;
-      list.sort((a, b) => ((a[sortKey] || 0) - (b[sortKey] || 0)) * m);
-    }
-    return list;
-  }, [tokens, search, tab, watchlist, sortKey, sortDir]);
-
-  // ─── Render ──────────────────────────────────────────────────────
-  const SortH = ({ label, field }) => {
-    const active = sortKey === field && !["gainers", "losers", "volume"].includes(tab);
-    return (
-      <th onClick={() => handleSort(field)} style={{
-        padding: "10px 12px", textAlign: "right", fontSize: 11,
-        textTransform: "uppercase", letterSpacing: 0.8, cursor: "pointer",
-        color: active ? "var(--green)" : "var(--text-muted)", fontWeight: 600,
-        whiteSpace: "nowrap", userSelect: "none",
-        borderBottom: "1px solid var(--border)", position: "sticky", top: 0,
-        background: "var(--bg-secondary)", zIndex: 2,
-      }}>
-        {label} {active ? (sortDir === "desc" ? "↓" : "↑") : ""}
-      </th>
-    );
-  };
-
-  const tabs = [
-    { k: "all", l: "All Tokens", i: "" },
-    { k: "watchlist", l: `Watchlist${watchlist.size ? ` (${watchlist.size})` : ""}`, i: "★ " },
-    { k: "gainers", l: "Gainers", i: "🚀 " },
-    { k: "losers", l: "Losers", i: "📉 " },
-    { k: "volume", l: "Vol Growth", i: "📊 " },
+  const tabList=[
+    {k:"all",l:"All",i:""},
+    {k:"watchlist",l:`WL${wl.size?` (${wl.size})`:""}`,i:"★ "},
+    {k:"gainers",l:"Gainers",i:"🚀 "},
+    {k:"losers",l:"Losers",i:"📉 "},
+    {k:"volume",l:"Vol↑",i:"📊 "},
+    {k:"whale",l:`Whale${wAlerts.length?` (${wAlerts.length})`:""}`,i:"🐋 "},
   ];
 
-  return (
-    <div style={{ minHeight: "100vh", background: "linear-gradient(180deg, #080b18, #0a0e1f)" }}>
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(180deg,#080b18,#0a0e1f)",fontFamily:"'DM Sans',sans-serif",color:"#e8ecf5"}}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap');
+        *{box-sizing:border-box;margin:0;padding:0}
+        :root{--mono:'JetBrains Mono','Fira Code',monospace;--sans:'DM Sans',sans-serif}
+        ::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:#0b0f22}::-webkit-scrollbar-thumb{background:#1e2540;border-radius:3px}
+        @keyframes fadeIn{from{opacity:0}to{opacity:1}}@keyframes slideUp{from{transform:translateY(8px);opacity:0}to{transform:translateY(0);opacity:1}}
+        @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.3}}@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+        @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+        tr:hover{background:#0d1225!important}a{color:inherit;text-decoration:none}
+      `}</style>
+
+      <Toasts items={toasts} onDismiss={dismissToast}/>
+
       {/* HEADER */}
-      <header style={{
-        padding: "14px 24px", borderBottom: "1px solid var(--border)",
-        display: "flex", alignItems: "center", justifyContent: "space-between",
-        flexWrap: "wrap", gap: 12,
-        background: "linear-gradient(180deg, #0d1128, var(--bg-secondary))",
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <div style={{
-            width: 36, height: 36, borderRadius: 10,
-            background: "linear-gradient(135deg, var(--green), var(--blue))",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontWeight: 800, fontSize: 17, color: "#080b18",
-            boxShadow: "0 0 20px rgba(0,233,155,0.2)",
-          }}>S</div>
+      <header style={{padding:"10px 18px",borderBottom:"1px solid #141830",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8,background:"linear-gradient(180deg,#0d1128,#0b0f22)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          <div style={{width:32,height:32,borderRadius:8,background:"linear-gradient(135deg,#00e99b,#00c9ff)",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:15,color:"#080b18",boxShadow:"0 0 16px rgba(0,233,155,0.2)"}}>S</div>
           <div>
-            <div style={{ fontWeight: 800, fontSize: 18, color: "var(--text-primary)", letterSpacing: -0.5 }}>
-              SolScan<span style={{ color: "var(--green)" }}>DEX</span>
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-dim)" }}>Solana DEX Screener · Live Data</div>
+            <div style={{fontWeight:800,fontSize:16,letterSpacing:-0.5}}>SolScan<span style={{color:"#00e99b"}}>DEX</span><span style={{fontSize:9,color:"#3a4268",fontWeight:400,marginLeft:5}}>v2</span></div>
+            <div style={{fontSize:9,color:"#3a4268"}}>Solana Screener · Whale Detection · Live</div>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-          {lastUpdate && (
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-muted)" }}>
-              <div style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--green)", animation: "pulse 2s infinite", boxShadow: "0 0 8px rgba(0,233,155,0.5)" }} />
-              Live · {lastUpdate.toLocaleTimeString()}
-            </div>
-          )}
-          <div style={{ fontSize: 11, color: "var(--text-dim)", padding: "4px 10px", borderRadius: 6, background: "var(--bg-card)", border: "1px solid #171d38" }}>
-            {tokens.length} tokens
-          </div>
-          <div style={{ position: "relative" }}>
-            <input
-              type="text" placeholder="Search token or paste CA..."
-              value={searchInput} onChange={(e) => handleSearch(e.target.value)}
-              style={{
-                background: "var(--bg-card)", border: "1px solid #1a2040", borderRadius: 10,
-                padding: "8px 14px 8px 34px", color: "var(--text-primary)", fontSize: 13,
-                width: 260, outline: "none", fontFamily: "var(--sans)", transition: "border-color 0.2s",
-              }}
-              onFocus={(e) => (e.target.style.borderColor = "#00e99b40")}
-              onBlur={(e) => (e.target.style.borderColor = "#1a2040")}
-            />
-            <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", fontSize: 14, color: "var(--text-dim)" }}>
-              {searching ? <span style={{ display: "inline-block", animation: "spin 1s linear infinite" }}>⟳</span> : "🔍"}
+        <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+          {lastUp&&<div style={{display:"flex",alignItems:"center",gap:4,fontSize:9,color:"#4a5275"}}><div style={{width:5,height:5,borderRadius:"50%",background:"#00e99b",animation:"pulse 2s infinite",boxShadow:"0 0 5px rgba(0,233,155,0.5)"}}/>Live · {lastUp.toLocaleTimeString()}</div>}
+          <div style={{fontSize:9,color:"#3a4268",padding:"2px 7px",borderRadius:4,background:"#0f1328",border:"1px solid #171d38"}}>{tokens.length} tokens</div>
+          {wAlerts.length>0&&<div style={{fontSize:9,padding:"2px 7px",borderRadius:4,background:"#ff4d6a12",border:"1px solid #ff4d6a25",color:"#ff4d6a",fontWeight:600,animation:"pulse 2s infinite"}}>🐋 {wAlerts.length}</div>}
+          <div style={{position:"relative"}}>
+            <input type="text" placeholder="Search / CA..." value={si} onChange={e=>handleSearch(e.target.value)}
+              style={{background:"#0f1328",border:"1px solid #1a2040",borderRadius:8,padding:"6px 10px 6px 28px",color:"#e8ecf5",fontSize:11,width:200,outline:"none",fontFamily:"var(--sans)"}}
+              onFocus={e=>e.target.style.borderColor="#00e99b40"} onBlur={e=>e.target.style.borderColor="#1a2040"}/>
+            <span style={{position:"absolute",left:9,top:"50%",transform:"translateY(-50%)",fontSize:12,color:"#3a4268"}}>
+              {searching?<span style={{display:"inline-block",animation:"spin 1s linear infinite"}}>⟳</span>:"🔍"}
             </span>
           </div>
         </div>
       </header>
 
       {/* TABS */}
-      <nav style={{ padding: "10px 24px", display: "flex", gap: 6, borderBottom: "1px solid var(--border)", overflowX: "auto" }}>
-        {tabs.map((t) => (
-          <button key={t.k} onClick={() => setTab(t.k)} style={{
-            padding: "7px 16px", borderRadius: 8, border: "none", cursor: "pointer",
-            fontSize: 13, fontWeight: 600, whiteSpace: "nowrap",
-            color: tab === t.k ? "var(--text-primary)" : "var(--text-muted)",
-            background: tab === t.k ? "linear-gradient(135deg, #1a2245, #161d3a)" : "transparent",
-            boxShadow: tab === t.k ? "0 0 12px rgba(0,233,155,0.08), inset 0 1px 0 rgba(255,255,255,0.04)" : "none",
-            transition: "all 0.2s",
-          }}>{t.i}{t.l}</button>
-        ))}
+      <nav style={{padding:"7px 18px",display:"flex",gap:4,borderBottom:"1px solid #141830",overflowX:"auto"}}>
+        {tabList.map(t=><button key={t.k} onClick={()=>setTab(t.k)} style={{padding:"5px 12px",borderRadius:6,border:"none",cursor:"pointer",fontSize:11,fontWeight:600,whiteSpace:"nowrap",color:tab===t.k?"#e8ecf5":"#4a5275",background:tab===t.k?"linear-gradient(135deg,#1a2245,#161d3a)":"transparent",transition:"all 0.2s"}}>{t.i}{t.l}</button>)}
       </nav>
 
-      {/* ERROR */}
-      {error && (
-        <div style={{
-          margin: "16px 24px", padding: "14px 20px",
-          background: "#1a0a0e", border: "1px solid #3d1520", borderRadius: 12,
-          display: "flex", alignItems: "center", justifyContent: "space-between",
-        }}>
-          <span style={{ color: "#ff6b8a", fontSize: 13 }}>⚠️ {error}</span>
-          <button onClick={fetchTokens} style={{
-            background: "#2d1018", border: "1px solid #4d1828", borderRadius: 8,
-            padding: "6px 14px", color: "#ff8a9e", fontSize: 12, fontWeight: 600, cursor: "pointer",
-          }}>Retry</button>
-        </div>
-      )}
+      {err&&<div style={{margin:"10px 18px",padding:"10px 14px",background:"#1a0a0e",border:"1px solid #3d1520",borderRadius:8,display:"flex",alignItems:"center",justifyContent:"space-between"}}><span style={{color:"#ff6b8a",fontSize:11}}>⚠️ {err}</span><button onClick={fetchTokens} style={{background:"#2d1018",border:"1px solid #4d1828",borderRadius:6,padding:"4px 10px",color:"#ff8a9e",fontSize:10,fontWeight:600,cursor:"pointer"}}>Retry</button></div>}
 
       {/* TABLE */}
-      <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1100 }}>
-          <thead>
-            <tr>
-              <th style={{ padding: "10px 8px 10px 16px", width: 40, borderBottom: "1px solid var(--border)", position: "sticky", top: 0, background: "var(--bg-secondary)", zIndex: 2 }} />
-              <th style={{ padding: "10px 12px", textAlign: "left", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--text-muted)", fontWeight: 600, borderBottom: "1px solid var(--border)", position: "sticky", top: 0, background: "var(--bg-secondary)", zIndex: 2 }}>Token</th>
-              <SortH label="Price" field="price" />
-              <SortH label="1h" field="change1h" />
-              <SortH label="6h" field="change6h" />
-              <SortH label="24h" field="change24h" />
-              <th style={{ padding: "10px 8px", textAlign: "center", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--text-muted)", fontWeight: 600, borderBottom: "1px solid var(--border)", position: "sticky", top: 0, background: "var(--bg-secondary)", zIndex: 2 }}>Chart</th>
-              <SortH label="Volume 24h" field="vol24h" />
-              <SortH label="Vol Growth" field="volGrowth" />
-              <SortH label="Liquidity" field="liq" />
-              <SortH label="MCap" field="mcap" />
-              <th style={{ padding: "10px 12px", textAlign: "center", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--text-muted)", fontWeight: 600, borderBottom: "1px solid var(--border)", position: "sticky", top: 0, background: "var(--bg-secondary)", zIndex: 2 }}>Txns (B/S)</th>
-            </tr>
-          </thead>
+      <div style={{overflowX:"auto"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",minWidth:1200}}>
+          <thead><tr>
+            <th style={{...thB,width:32,padding:"7px 3px 7px 10px"}}/>
+            <th style={{...thB,textAlign:"left",minWidth:120}}>Token</th>
+            <SH l="Price" f="price"/><SH l="5m" f="pm5"/><SH l="1h" f="p1h"/><SH l="6h" f="p6h"/><SH l="24h" f="p24h"/>
+            <th style={{...thB,textAlign:"center",width:65}}>Chart</th>
+            <SH l="Vol 24h" f="v24h"/><SH l="VG 1h" f="vg1h"/>
+            <SH l="Liq" f="liq"/><SH l="MCap" f="mcap"/>
+            <th style={{...thB,textAlign:"center",width:80}}>Txns</th>
+            <th style={{...thB,textAlign:"center",width:75}}>Whale</th>
+            <th style={{...thB,textAlign:"center",width:22}}/>
+          </tr></thead>
           <tbody>
-            {loading ? Array.from({ length: 10 }).map((_, i) => <SkeletonRow key={i} />) : filtered.length === 0 ? (
-              <tr><td colSpan={12} style={{ textAlign: "center", padding: 60, color: "var(--text-dim)", fontSize: 14 }}>
-                {tab === "watchlist" ? "Watchlist kosong. Klik ☆ untuk menambahkan." : search ? `"${search}" tidak ditemukan.` : "Tidak ada data."}
-              </td></tr>
-            ) : filtered.map((t, idx) => (
-              <tr key={t.id} onClick={() => setSelectedToken(t)} style={{
-                cursor: "pointer", borderBottom: "1px solid #0e1228", transition: "background 0.15s",
-                animation: `slideUp 0.25s ease ${Math.min(idx * 0.02, 0.5)}s both`,
-              }}>
-                <td style={{ padding: "10px 8px 10px 16px", textAlign: "center" }}>
-                  <StarBtn active={watchlist.has(t.id)} onClick={() => toggleWatch(t.id)} />
-                </td>
-                <td style={{ padding: "10px 12px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <TokenAvatar token={t} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, fontSize: 13, color: "var(--text-primary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.symbol}</div>
-                      <div style={{ fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}>{t.pair} · {t.dex}</div>
-                    </div>
-                  </div>
-                </td>
-                <td style={{ padding: "10px 12px", textAlign: "right", fontFamily: "var(--mono)", fontWeight: 600, fontSize: 13, color: "var(--text-primary)" }}>{fmtPrice(t.price)}</td>
-                <td style={{ padding: "10px 12px", textAlign: "right" }}><ChangeBadge value={t.change1h} /></td>
-                <td style={{ padding: "10px 12px", textAlign: "right" }}><ChangeBadge value={t.change6h} /></td>
-                <td style={{ padding: "10px 12px", textAlign: "right" }}><ChangeBadge value={t.change24h} /></td>
-                <td style={{ padding: "10px 8px", textAlign: "center" }}><Sparkline positive={t.change24h >= 0} /></td>
-                <td style={{ padding: "10px 12px", textAlign: "right", fontFamily: "var(--mono)", fontWeight: 500, fontSize: 13, color: "var(--text-secondary)" }}>{fmt(t.vol24h)}</td>
-                <td style={{ padding: "10px 12px" }}><VolGrowthBar value={t.volGrowth} /></td>
-                <td style={{ padding: "10px 12px", textAlign: "right", fontFamily: "var(--mono)", fontWeight: 500, fontSize: 13, color: "var(--text-secondary)" }}>{fmt(t.liq)}</td>
-                <td style={{ padding: "10px 12px", textAlign: "right", fontFamily: "var(--mono)", fontWeight: 500, fontSize: 13, color: "var(--text-secondary)" }}>{fmt(t.mcap)}</td>
-                <td style={{ padding: "10px 12px" }}><TxnBar buys={t.buys} sells={t.sells} /></td>
-              </tr>
+            {loading?Array.from({length:12}).map((_,i)=><tr key={i}>{Array.from({length:15}).map((_,j)=><td key={j} style={{padding:"10px 6px"}}><div style={{height:10,borderRadius:3,width:j===1?80:45,background:"linear-gradient(90deg,#111530 25%,#1a1f3a 50%,#111530 75%)",backgroundSize:"200% 100%",animation:"shimmer 1.5s infinite"}}/></td>)}</tr>):
+            filtered.length===0?<tr><td colSpan={15} style={{textAlign:"center",padding:45,color:"#3a4268",fontSize:12}}>
+              {tab==="watchlist"?"Watchlist kosong.":tab==="whale"?"Belum ada whale alert.":search?`"${search}" tidak ditemukan.`:"Tidak ada data."}
+            </td></tr>:
+            filtered.map((t,idx)=>(
+              <React.Fragment key={t.id}>
+                <tr onClick={()=>setExpId(expId===t.id?null:t.id)} style={{
+                  cursor:"pointer",borderBottom:expId===t.id?"none":"1px solid #0e1228",transition:"background 0.15s",
+                  animation:`slideUp 0.2s ease ${Math.min(idx*0.012,0.3)}s both`,
+                  background:t.whale?(t.whale.type==="pump"?"#00e99b05":"#ff4d6a05"):"transparent"}}>
+                  <td style={{padding:"7px 3px 7px 10px",textAlign:"center"}}><Star a={wl.has(t.id)} onClick={()=>toggleWl(t.id)}/></td>
+                  <td style={{padding:"7px 6px"}}><div style={{display:"flex",alignItems:"center",gap:7}}><Avatar t={t}/><div style={{minWidth:0}}><div style={{fontWeight:700,fontSize:11,color:"#e8ecf5",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.symbol}</div><div style={{fontSize:9,color:"#3a4268",whiteSpace:"nowrap"}}>{t.pair}·{t.dex}</div></div></div></td>
+                  <td style={{padding:"7px 6px",textAlign:"right",fontFamily:"var(--mono)",fontWeight:600,fontSize:11,color:"#e8ecf5"}}>{fmtP(t.price)}</td>
+                  <td style={{padding:"7px 6px",textAlign:"right"}}><CB v={t.pm5} s/></td>
+                  <td style={{padding:"7px 6px",textAlign:"right"}}><CB v={t.p1h} s/></td>
+                  <td style={{padding:"7px 6px",textAlign:"right"}}><CB v={t.p6h} s/></td>
+                  <td style={{padding:"7px 6px",textAlign:"right"}}><CB v={t.p24h} s/></td>
+                  <td style={{padding:"7px 3px",textAlign:"center"}}><Spark pos={t.p24h>=0}/></td>
+                  <td style={{padding:"7px 6px",textAlign:"right",fontFamily:"var(--mono)",fontWeight:500,fontSize:11,color:"#8892b0"}}>{fmt(t.v24h)}</td>
+                  <td style={{padding:"7px 6px"}}><VBar v={t.vg1h}/></td>
+                  <td style={{padding:"7px 6px",textAlign:"right",fontFamily:"var(--mono)",fontWeight:500,fontSize:11,color:"#8892b0"}}>{fmt(t.liq)}</td>
+                  <td style={{padding:"7px 6px",textAlign:"right",fontFamily:"var(--mono)",fontWeight:500,fontSize:11,color:"#8892b0"}}>{fmt(t.mcap)}</td>
+                  <td style={{padding:"7px 6px"}}><TBar b={t.b24} s={t.s24}/></td>
+                  <td style={{padding:"7px 6px",textAlign:"center"}}><WhaleBadge a={t.whale}/></td>
+                  <td style={{padding:"7px 6px",textAlign:"center",fontSize:10,color:"#3a4268"}}>{expId===t.id?"▲":"▼"}</td>
+                </tr>
+                {expId===t.id&&<ExpRow t={t}/>}
+              </React.Fragment>
             ))}
           </tbody>
         </table>
       </div>
 
-      {/* FOOTER */}
-      <footer style={{
-        padding: "14px 24px", borderTop: "1px solid var(--border)",
-        display: "flex", justifyContent: "space-between", fontSize: 11,
-        color: "#2e3555", flexWrap: "wrap", gap: 8,
-      }}>
-        <span>Showing {filtered.length} of {tokens.length} tokens on Solana</span>
-        <span>Powered by DexScreener API · Auto-refresh 30s</span>
+      <footer style={{padding:"10px 18px",borderTop:"1px solid #141830",display:"flex",justifyContent:"space-between",fontSize:9,color:"#2e3555",flexWrap:"wrap",gap:5}}>
+        <span>{filtered.length}/{tokens.length} tokens · Klik row → detail multi-timeframe</span>
+        <span>DexScreener API · Refresh 15s · Whale ≥5%/cycle</span>
       </footer>
-
-      {selectedToken && (
-        <TokenDetail token={selectedToken} onClose={() => setSelectedToken(null)}
-          isWatched={watchlist.has(selectedToken.id)} onToggleWatch={() => toggleWatch(selectedToken.id)} />
-      )}
     </div>
   );
 }
